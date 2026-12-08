@@ -548,9 +548,10 @@ Fields
    :values: True, False
    :version: 1.7.0
 
-   Add ``[Optional]`` marker for all pydantic fields that have a
-   ``default_factory``. Otherwise, misleading ``None`` is  displayed when
-   :ref:`field-show-default <autodoc_pydantic_field_show_default>` is enabled.
+   Add an ``[Optional]`` marker to fields with a ``default_factory``. The field
+   can be omitted when creating a model. Whether it accepts ``None`` depends on
+   its type annotation. The marker is shown in place of a default value because
+   autodoc_pydantic does not call the factory to document the field.
 
 
 .. config_description:: autopydantic_model
