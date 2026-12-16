@@ -14,6 +14,7 @@ from sphinx.ext.autodoc import (
     Documenter,
     MethodDocumenter,
 )
+from sphinx.pycode import ModuleAnalyzer, PycodeError
 from sphinx.util.docstrings import prepare_docstring
 from sphinx.util.inspect import object_description
 from sphinx.util.typing import OptionSpec, get_type_hints
@@ -51,7 +52,6 @@ from sphinxcontrib.autodoc_pydantic.inspection import (
 
 if TYPE_CHECKING:
     from docutils.statemachine import StringList
-    from pydantic import BaseModel
 
 
 class PydanticAutoDoc:
@@ -131,6 +131,38 @@ class PydanticAutoDoc:
             return self.inspect.fields.get_alias_or_name(field_name)
 
         return field_name
+
+    def get_specialized_annotation(self, field_name: str) -> Any:  # noqa: ANN401
+        """Return the resolved annotation of an inherited generic field."""
+
+        annotation = self.inspect.fields.get(field_name).annotation
+        for index, base in enumerate(self.model.__mro__):
+            if not issubclass(base, BaseModel):
+                continue
+            metadata = getattr(base, '__pydantic_generic_metadata__', None)
+            if not metadata or metadata['origin'] is None:
+                continue
+
+            original = metadata['origin'].model_fields.get(field_name)
+            specialized = base.model_fields.get(field_name)
+            if (
+                original is not None
+                and specialized is not None
+                and original.annotation != specialized.annotation == annotation
+            ):
+                # Sphinx can copy inherited annotations onto the subclass.
+                # Check source declarations to preserve explicitly overridden types.
+                for subclass in self.model.__mro__[:index]:
+                    try:
+                        analyzer = ModuleAnalyzer.for_module(subclass.__module__)
+                        analyzer.analyze()
+                    except PycodeError:
+                        continue
+                    if (subclass.__qualname__, field_name) in analyzer.annotations:
+                        return None
+                return annotation
+
+        return None
 
     def get_non_inherited_members(self) -> set[str]:
         """Return all member names of autodocumented object which are
@@ -611,6 +643,10 @@ class PydanticModelDocumenter(ClassDocumenter):
 
         """
 
+        specialized = self.pydantic.get_specialized_annotation(field_name)
+        if specialized is not None:
+            return stringify_annotation(specialized)
+
         type_aliases = self.config.autodoc_type_aliases
         annotations = get_type_hints(self.object, None, type_aliases)
         return stringify_annotation(annotations.get(field_name, ''))
@@ -718,7 +754,26 @@ class PydanticFieldDocumenter(AttributeDocumenter):
 
     def add_directive_header(self, sig: str) -> None:
         """Delegate header options."""
+        result = self.directive.result
+        header_start = len(result)
         super().add_directive_header(sig)
+
+        specialized = self.pydantic.get_specialized_annotation(self.pydantic_field_name)
+        if specialized is not None:
+            type_option = f'{self.indent}   :type: '
+            for index in range(header_start, len(result)):
+                if result[index].startswith(type_option):
+                    if sphinx.version_info >= (5, 0):
+                        annotation = stringify_annotation(
+                            specialized,
+                            'smart'
+                            if self.config.autodoc_typehints_format == 'short'
+                            else 'fully-qualified-except-typing',
+                        )
+                    else:
+                        annotation = stringify_annotation(specialized)
+                    result[index] = type_option + annotation
+                    break
 
         self.add_default_value_or_marker()
         self.add_alias()
