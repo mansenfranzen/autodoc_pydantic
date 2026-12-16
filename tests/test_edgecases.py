@@ -95,6 +95,20 @@ def test_current_module_model(parse_rst):
     parse_rst(input_rst, conf={'extensions': ['sphinxcontrib.autodoc_pydantic']})
 
 
+def test_specialized_generic_field_type(parse_rst):
+    document = parse_rst(
+        [
+            '.. autopydantic_model:: target.edgecase_generic_field.IntPage',
+            '   :inherited-members: BaseModel',
+        ],
+        conf={'autodoc_pydantic_model_show_json': False},
+    )
+
+    rendered = document.astext()
+    assert 'entry (int)' in rendered
+    assert 'field entry: int' in rendered
+
+
 def test_current_module_settings(parse_rst):
     """Ensure that using current module does not break any features.
 
